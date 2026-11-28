@@ -304,12 +304,18 @@ control, press OK, and the click lands on whatever is under the hidden pointer (
 picture, which toggles pause). `app/input.rs::click_is_ok` names the case: D-pad mode on a
 transparent-cursor set, and either less than `DPAD_MOTION_GATE` of pointer travel since the last
 arrow press or a click that lands on no control. The loop then pushes an OK key-down for the button-down and an OK key-up for its
-button-up. It is not keyed on the pointer being hidden: pressing OK jiggles the remote, any motion
-shows the pointer again, and a version keyed on "hidden" never fired on the set. Nor on travel
+button-up. It is not keyed on the pointer being hidden: that flag is the application's belief, not
+the set's (the hide is a cursor swap there), and a version keyed on it never fired on the set. Nor on travel
 alone: travel is summed since the last arrow press, so a hand holding the remote drifts past any
 gate (159–600 px measured between arrowing to a disc and pressing OK), and over full-screen video
 the player never leaves D-pad mode. A click that lands on a control after real travel is still
 that control's, so pointing at a button and clicking it keeps working.
+
+**A hide lasts until the pointer really moves.** The first pointer motion after a direction press is
+the jiggle of the press itself, so the loop restores the cursor only once the travel passes
+`DPAD_MOTION_GATE` — the same 120 px that hands focus back (`run.rs::ingest_pointer_motion`). Below
+it, motion neither hovers nor shows the pointer. The bare player is the exception: there a nudge is
+how the transport is found, so its pointer comes back at once.
 
 When Back dismisses the player transport, the last delivered pointer position becomes the anchor.
 If there is no position yet, the next motion sets the anchor. The HUD stays down until the sum of

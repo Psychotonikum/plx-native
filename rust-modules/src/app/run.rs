@@ -1893,7 +1893,6 @@ unsafe fn ingest_pointer(app: &mut App, x: f32, y: f32, edge: PointerEdge) {
 unsafe fn ingest_pointer_motion(app: &mut App, mx: f32, my: f32) {
     app.last_input = clock::now();
     app.ptr.last_motion = app.last_input;
-    app.ptr.note_cursor_motion(app.platform.shell);
     if app.boot_initial.is_none() {
         app.rec.input(super::recorder::enc_pointer("pointer", mx as i32, my as i32));
     }
@@ -1919,6 +1918,9 @@ unsafe fn ingest_pointer_motion(app: &mut App, mx: f32, my: f32) {
         && !app.pages.surface_up()
         && super::bridge::owns_input(&app.pages)
     {
+        // A nudge over full-screen video is how the transport is found, so the player restores
+        // the pointer it hid on the first motion — ahead of the gate below, as it always has.
+        app.ptr.note_cursor_motion(app.platform.shell);
         let at = plx_machine::machine::Tick { ms: app.last_input, dt_us: 0 };
         app.inputs.push(if app.ptr.button_down {
             super::bridge::drag_input(mx, my, at)
@@ -1929,10 +1931,18 @@ unsafe fn ingest_pointer_motion(app: &mut App, mx: f32, my: f32) {
     }
     if app.ptr.dpad_mode {
         if app.ptr.mot_accum < super::input::DPAD_MOTION_GATE {
+            // **Drift, not a move — and it must not bring the pointer back either.** Pressing a
+            // direction key jiggles the Magic Remote, so the first motion event after the press
+            // arrives within a few pixels. Restoring the cursor there made the hide invisible on a
+            // transparent-cursor set (webOS 3.x): the key hid it and the hand put it straight back.
+            // The gate already swallows this travel for focus; it now holds the pointer down too.
             return;
         }
         app.ptr.dpad_mode = false;
     }
+    // The viewer's pointer again: the motion that hands focus back is also the one that undoes a
+    // hide (the D-pad's, or the idle timer's), never the drift the gate swallowed above.
+    app.ptr.note_cursor_motion(app.platform.shell);
     // Hover is the tree's on every screen it owns — `ui::route_screen`'s rule 11
     // ("hover parks focus on every screen in the family") is the HIT MAP's job now.
     // Three hand-written arms stood here, keyed by the same open-state flags the key
@@ -5442,12 +5452,14 @@ pub(in crate::app) mod lifecycle_regression_tests {
         }
     }
 
-    /// **The D-pad hides the pointer through the platform's shell, and a motion shows it.** The first
-    /// direction key hides (once: a second press while already hidden asks again for nothing), the
-    /// next pointer motion shows, a second motion shows nothing more, and the next direction key hides
-    /// again. Counted on the shell the application holds, which is the only way the loop reaches it.
+    /// **The D-pad hides the pointer through the platform's shell, and a real move shows it.** The
+    /// first direction key hides (once: a second press while already hidden asks again for nothing);
+    /// motion inside `DPAD_MOTION_GATE` — the jiggle of the press itself — leaves both the page and
+    /// the pointer alone; the motion that passes the gate shows it, once; and the next direction key
+    /// hides again. Counted on the shell the application holds, which is the only way the loop
+    /// reaches it.
     #[test]
-    fn the_dpad_hides_the_pointer_through_the_platforms_shell_and_a_motion_shows_it_again() {
+    fn the_dpad_hides_the_pointer_through_the_platforms_shell_and_a_move_past_the_gate_shows_it() {
         use plx_machine::machine::Edge;
         use plx_ui::consts::Action;
         use std::sync::atomic::Ordering::Relaxed;
@@ -5465,9 +5477,15 @@ pub(in crate::app) mod lifecycle_regression_tests {
             deliver_key(&mut app, &mut fr, hosted, Action::Down, Edge::Down);
             assert_eq!(counts(), (1, 0), "a second one, with the pointer already hidden, asks for nothing");
             deliver_pointer(&mut app, &mut fr, hosted, PointerEdge::Move, 520, 300);
-            assert_eq!(counts(), (1, 1), "a pointer motion shows it again");
-            assert!(!app.ptr.cur_hidden);
-            deliver_pointer(&mut app, &mut fr, hosted, PointerEdge::Move, 540, 300);
+            assert_eq!(counts(), (1, 0), "20 px of the press's own jiggle keeps it hidden");
+            assert!(app.ptr.cur_hidden && app.ptr.dpad_mode);
+            deliver_pointer(&mut app, &mut fr, hosted, PointerEdge::Move, 600, 300);
+            assert_eq!(counts(), (1, 0), "100 px is still drift");
+            assert!(app.ptr.cur_hidden && app.ptr.dpad_mode);
+            deliver_pointer(&mut app, &mut fr, hosted, PointerEdge::Move, 620, 300);
+            assert_eq!(counts(), (1, 1), "the motion that passes the gate shows it again");
+            assert!(!app.ptr.cur_hidden && !app.ptr.dpad_mode);
+            deliver_pointer(&mut app, &mut fr, hosted, PointerEdge::Move, 640, 300);
             assert_eq!(counts(), (1, 1), "...once");
             deliver_key(&mut app, &mut fr, hosted, Action::Down, Edge::Up);
             deliver_key(&mut app, &mut fr, hosted, Action::Down, Edge::Down);
@@ -5537,9 +5555,11 @@ pub(in crate::app) mod lifecycle_regression_tests {
         }
     }
 
-    /// **A controlled pointer input wakes a hidden pointer through the platform's shell**, as the
-    /// SDL pointer path does: a recorded or scripted pointer, click or drag is the viewer moving the
-    /// pointer, so the pointer the D-pad hid comes back, once (`controlled_key_input`).
+    /// **A controlled pointer input wakes a hidden pointer through the platform's shell.** A
+    /// recorded or scripted pointer, click or drag is the viewer moving the pointer, so the pointer
+    /// the D-pad hid comes back, once (`controlled_key_input`). The live SDL path is stricter: it
+    /// waits for the motion to pass `DPAD_MOTION_GATE`, because a recording carries no cursor state
+    /// and none of the jiggle that a real press brings.
     #[test]
     fn a_controlled_pointer_input_shows_a_hidden_pointer_through_the_platforms_shell() {
         use plx_machine::machine::{InputEvent, InputKind, Source, Tick};

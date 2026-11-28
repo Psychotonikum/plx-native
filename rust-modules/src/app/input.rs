@@ -66,7 +66,8 @@ impl Pointer {
     /// **Enter D-pad mode** — the one place its state is written, for the arrow keys and PLAY
     /// alike. Each caller keeps its own decision to hide the pointer (`Shell::hide_pointer`); this
     /// is the state half: the cursor reads hidden, Back no longer owns it, motion is counted afresh against
-    /// `DPAD_MOTION_GATE` and the edge glide stops.
+    /// `DPAD_MOTION_GATE` (which also decides when the pointer comes back, not only when focus does)
+    /// and the edge glide stops.
     pub(crate) fn enter_dpad(&mut self) {
         self.dpad_mode = true;
         self.cur_hidden = true;
@@ -328,8 +329,8 @@ impl EdgeScroll {
 /// So while the D-pad owns focus on a transparent-cursor set, a click is the OK key on the focused
 /// control when either the pointer has not travelled far enough to leave D-pad mode
 /// ([`DPAD_MOTION_GATE`]) or it lands on no control at all. **Not "while the pointer is
-/// hidden"**: pressing OK jiggles a Magic Remote, any motion at all shows the pointer again, and a
-/// fix keyed on `cur_hidden` never fired on the device. **Nor travel alone**: travel is summed
+/// hidden"**: a click arrives with the jiggle that pressed the button, and a fix keyed on
+/// `cur_hidden` never fired on the device. **Nor travel alone**: travel is summed
 /// since the last D-pad press, so a hand simply holding the remote drifts past any gate — measured
 /// 600 px between Up, Right, Right and OK over full-screen video, where the player never leaves
 /// D-pad mode, and the click paused the film under a lit `…` disc. A click that lands ON a control
@@ -339,7 +340,9 @@ pub(crate) fn click_is_ok(dpad_mode: bool, motion_since_dpad: f32, on_control: b
 }
 
 /// Pointer travel, in logical px accumulated since the last D-pad press, that hands focus back to
-/// the pointer: below it, motion is the hand holding the remote, not a deliberate move.
+/// the pointer: below it, motion is the hand holding the remote, not a deliberate move. The same
+/// gate holds the pointer down — motion inside it neither hovers nor undoes the D-pad's hide, so a
+/// direction key's own jiggle cannot put the Magic Remote's pointer straight back on screen.
 pub(crate) const DPAD_MOTION_GATE: f32 = 120.0;
 
 // `home_activate` (the OK/pointer activation ladder for the legacy Home grid) was retired with
